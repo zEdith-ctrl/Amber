@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Jarvis</title>
+<style>
+:root{--bg:#f2f6f8;--fg:#10222c;--card:#fff;--line:#c9d8df;--hi:#0a7c99;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#07141b;--fg:#dcebf1;--card:#10242e;--line:#24424f;--hi:#4fd0ee}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:17px/1.45 -apple-system,sans-serif;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;gap:12px;padding:12px 0}
+#orb{width:36px;height:36px;border-radius:50%;border:3px double var(--hi);box-shadow:0 0 14px var(--hi)}
+.busy{animation:p 1s infinite alternate}
+@keyframes p{to{transform:scale(.8)}}
+@media (prefers-reduced-motion:reduce){.busy{animation:none}}
+#status{flex:1;font-size:14px}
+#log{flex:1;overflow-y:auto}
+#log p{white-space:pre-wrap;margin:10px 0;padding:10px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
+#log p.me{margin-left:15%;border-color:var(--hi)}
+footer{display:flex;gap:8px;padding:10px 0}
+input,button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+input{flex:1;min-width:0}
+button:disabled{opacity:.4}
+</style>
+</head>
+<body>
+<header><div id="orb"></div><div id="status">Offline brain not loaded</div><button id="load">Wake up</button></header>
+<div id="log"><p>Tap “Wake up” on Wi-Fi. The first download is large, so keep this screen open.
+To save a fact, type: remember I like tea
+To erase saved facts, type: forget everything</p></div>
+<footer><input id="text" placeholder="Talk to Jarvis" autocomplete="off"><button id="send" disabled>Send</button></footer>
+<script type="module">
+const $ = id => document.getElementById(id);
+let engine, history = [], facts = [];
+try { facts = JSON.parse(localStorage.getItem('facts')) || []; } catch {}
+const save = () => { try { localStorage.setItem('facts', JSON.stringify(facts)); } catch {} };
+
+function add(text, me) {
+  const p = document.createElement('p');
+  if (me) p.className = 'me';
+  p.textContent = text;
+  $('log').append(p);
+  $('log').scrollTop = $('log').scrollHeight;
+  return p;
+}
+
+$('load').onclick = async () => {
+  $('load').disabled = true;
+  $('orb').className = 'busy';
+  try {
+    if (!navigator.gpu) throw new Error('This browser has no WebGPU. Update iOS and use Safari.');
+    const gpu = await navigator.gpu.requestAdapter();
+    if (!gpu) throw new Error('The graphics chip is not available.');
+    const bits = gpu.features.has('shader-f16') ? 'f16' : 'f32';
+    const { CreateMLCEngine } = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm');
+    engine = await CreateMLCEngine(`Llama-3.2-1B-Instruct-q4${bits}_1-MLC`, {
+      initProgressCallback: r => $('status').textContent = r.text
+    });
+    $('status').textContent = 'Online, running on this phone';
+    $('send').disabled = false;
+    $('load').hidden = true;
+  } catch (e) {
+    $('status').textContent = 'Could not start: ' + e.message;
+    $('load').disabled = false;
+  }
+  $('orb').className = '';
+};
+
+async function send() {
+  const q = $('text').value.trim();
+  if (!q || $('send').disabled) return;
+  $('text').value = '';
+  add(q, true);
+  if (/^forget everything$/i.test(q)) { facts = []; history = []; save(); add('Saved facts erased.'); return; }
+  const m = q.match(/^remember (.+)/i);
+  if (m) { facts.push(m[1]); save(); add('I will remember that.'); return; }
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+  $('send').disabled = true;
+  $('orb').className = 'busy';
+  const out = add('…');
+  const system = 'You are Jarvis, a calm, witty, polite personal assistant. Call the user "sir" or "boss" only if they ask. Keep answers short. Say when you are unsure.'
+    + (facts.length ? ' Facts about the user: ' + facts.join('; ') : '');
+  history.push({ role: 'user', content: q });
+  try {
+    const stream = await engine.chat.completions.create({
+      messages: [{ role: 'system', content: system }, ...history.slice(-8)],
+      stream: true, max_tokens: 300
+    });
+    let a = '';
+    for await (const c of stream) {
+      a += c.choices[0]?.delta?.content || '';
+      out.textContent = a;
+      $('log').scrollTop = $('log').scrollHeight;
+    }
+    history.push({ role: 'assistant', content: a });
+    speechSynthesis.speak(new SpeechSynthesisUtterance(a));
+  } catch (e) {
+    history.pop();
+    out.textContent = 'Something went wrong: ' + e.message + ' Close the app and reopen it.';
+  }
+  $('send').disabled = false;
+  $('orb').className = '';
+}
+$('send').onclick = send;
+$('text').onkeydown = e => { if (e.key === 'Enter') send(); };
+</script>
+</body>
+</html>
