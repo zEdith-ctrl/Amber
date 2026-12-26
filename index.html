@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Jarvis</title>
+<title>Amber</title>
 <style>
 :root{--bg:#f2f6f8;--fg:#10222c;--card:#fff;--line:#c9d8df;--hi:#0a7c99;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#07141b;--fg:#dcebf1;--card:#10242e;--line:#24424f;--hi:#4fd0ee}}
@@ -31,7 +31,7 @@ button:disabled{opacity:.4}
 <div id="log"><p>Tap “Wake up” on Wi-Fi. The first download is large, so keep this screen open.
 To save a fact, type: remember I like tea
 To erase saved facts, type: forget everything</p></div>
-<footer><input id="text" placeholder="Talk to Jarvis" autocomplete="off"><button id="send" disabled>Send</button></footer>
+<footer><input id="text" placeholder="Talk to Amber" autocomplete="off"><button id="talk">Talk</button><button id="send" disabled>Send</button></footer>
 <script type="module">
 const $ = id => document.getElementById(id);
 let engine, history = [], facts = [];
@@ -82,7 +82,7 @@ async function send() {
   $('send').disabled = true;
   $('orb').className = 'busy';
   const out = add('…');
-  const system = 'You are Jarvis, a calm, witty, polite personal assistant. Call the user "sir" or "boss" only if they ask. Keep answers short. Say when you are unsure.'
+  const system = 'You are Amber, a calm, witty, polite personal assistant. Call the user "sir" or "boss" only if they ask. Keep answers short. Say when you are unsure.'
     + (facts.length ? ' Facts about the user: ' + facts.join('; ') : '');
   history.push({ role: 'user', content: q });
   try {
@@ -106,6 +106,23 @@ async function send() {
   $('orb').className = '';
 }
 $('send').onclick = send;
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const tip = 'Tap the text box and use the microphone on your keyboard instead.';
+$('talk').onclick = () => {
+  if (!SR) return add('The Talk button does not work here. ' + tip);
+  if ($('send').disabled) return add('Wake me up first, or wait for my reply to finish.');
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+  const r = new SR();
+  r.lang = navigator.language;
+  r.onresult = e => { $('text').value = e.results[0][0].transcript; send(); };
+  r.onerror = e => add('Could not hear you (' + e.error + '). ' + tip);
+  r.onend = () => { $('talk').textContent = 'Talk'; $('talk').disabled = false; };
+  $('talk').textContent = 'Listening';
+  $('talk').disabled = true;
+  r.start();
+};
 $('text').onkeydown = e => { if (e.key === 'Enter') send(); };
 </script>
 </body>
