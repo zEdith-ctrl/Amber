@@ -28,10 +28,9 @@ button:disabled{opacity:.4}
 </head>
 <body>
 <header><div id="orb"></div><div id="status">Offline brain not loaded</div><button id="load">Wake up</button></header>
-<select id="voice" aria-label="Voice"></select>
-<div id="log"><p>Tap “Wake up” on Wi-Fi. The first download is large, so keep this screen open.
+<div id="log"><p id="help">Tap “Wake up” on Wi-Fi. The first download is large, so keep this screen open.
 To save a fact, type: remember I like tea
-To erase saved facts, type: forget everything
+To erase saved facts and chats, type: forget everything
 To research, type: search black holes</p></div>
 <footer><input id="text" placeholder="Talk to Amber" autocomplete="off"><button id="talk">Talk</button><button id="send" disabled>Send</button></footer>
 <script type="module">
@@ -56,9 +55,8 @@ $('load').onclick = async () => {
     if (!navigator.gpu) throw new Error('This browser has no WebGPU. Update iOS and use Safari.');
     const gpu = await navigator.gpu.requestAdapter();
     if (!gpu) throw new Error('The graphics chip is not available.');
-    const bits = gpu.features.has('shader-f16') ? 'f16' : 'f32';
     const { CreateMLCEngine } = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm');
-    engine = await CreateMLCEngine(`SmolLM2-360M-Instruct-q4${bits}_1-MLC`, {
+    engine = await CreateMLCEngine(`SmolLM2-360M-Instruct-q4f32_1-MLC`, {
       initProgressCallback: r => $('status').textContent = r.text
     }, { context_window_size: 1024 });
     $('status').textContent = 'Online, running on this phone';
@@ -76,7 +74,7 @@ async function send() {
   if (!q || $('send').disabled) return;
   $('text').value = '';
   add(q, true);
-  if (/^forget everything$/i.test(q)) { facts = []; history = []; save(); add('Saved facts erased.'); return; }
+  if (/^forget everything$/i.test(q)) { facts = []; history = []; save(); $('log').querySelectorAll('p:not(#help), a').forEach(e => e.remove()); add('Saved facts and chats erased.'); return; }
   const m = q.match(/^remember (.+)/i);
   if (m) { facts.push(m[1]); save(); add('I will remember that.'); return; }
   speechSynthesis.cancel();
@@ -100,13 +98,13 @@ async function send() {
   }
   $('orb').className = 'busy';
   const out = add('…');
-  const system = 'You are Amber, a calm, witty, polite personal assistant. Call the user "sir" or "boss" only if they ask. Keep answers short. Say when you are unsure.'
+  const system = 'You are Amber, a calm, witty, polite personal assistant. Call the user "sir" or "boss" only if they ask. Keep answers short. Say when you are unsure. To research something, the user types: search, then the topic.'
     + (facts.length ? ' Facts about the user: ' + facts.slice(-8).join('; ').slice(0, 600) : '');
   history.push({ role: 'user', content: notes ? 'Summarize these notes in three short sentences, using only the notes: ' + notes : q });
   try {
     const stream = await engine.chat.completions.create({
       messages: [{ role: 'system', content: system }, ...history.slice(notes ? -1 : -4)],
-      stream: true, max_tokens: 180
+      stream: true, temperature: 0.3, frequency_penalty: 0.3, max_tokens: 180
     });
     let a = '';
     for await (const c of stream) {
@@ -132,27 +130,23 @@ async function send() {
 }
 $('send').onclick = send;
 
-let voices = [];
-function loadVoices() {
-  voices = speechSynthesis.getVoices().filter(v => v.lang.startsWith('en'));
-  let saved = '';
-  try { saved = localStorage.getItem('voice') || ''; } catch {}
-  $('voice').replaceChildren(new Option('Default voice', ''), ...voices.map(v => new Option(v.name + ' (' + v.lang + ')', v.voiceURI)));
-  $('voice').value = voices.some(v => v.voiceURI === saved) ? saved : '';
-}
+try {
+  for (const [text, me] of JSON.parse(localStorage.getItem('chat')) || []) add(text, me);
+} catch {}
+new MutationObserver(() => {
+  const chat = [...$('log').querySelectorAll('p:not(#help)')].slice(-100).map(p => [p.textContent, p.className === 'me']);
+  try { localStorage.setItem('chat', JSON.stringify(chat)); } catch {}
+}).observe($('log'), { childList: true, subtree: true, characterData: true });
+
 function say(text) {
+  const all = speechSynthesis.getVoices().filter(v => v.lang.startsWith('en'));
+  const found = ['Karen', 'Samantha'].flatMap(n => all.filter(v => v.name.startsWith(n)));
+  const v = found.find(v => /premium|enhanced/i.test(v.name + v.voiceURI)) || found[0];
   const u = new SpeechSynthesisUtterance(text);
-  const v = voices.find(v => v.voiceURI === $('voice').value);
   if (v) { u.voice = v; u.lang = v.lang; }
   speechSynthesis.speak(u);
 }
-speechSynthesis.onvoiceschanged = loadVoices;
-loadVoices();
-$('voice').onchange = () => {
-  try { localStorage.setItem('voice', $('voice').value); } catch {}
-  speechSynthesis.cancel();
-  say('Hello, I am Amber.');
-};
+speechSynthesis.getVoices();
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const tip = 'Tap the text box and use the microphone on your keyboard instead.';
